@@ -360,6 +360,11 @@ class AudioManager {
     this.bgmAudio.loop = true;
     this.bgmAudio.preload = 'auto';
 
+    // Detect if HTMLAudioElement.volume is writable (false on iOS Safari)
+    const probe = document.createElement('audio');
+    probe.volume = 0.5;
+    this.useElementVolume = Math.abs(probe.volume - 0.5) < 0.01;
+
     this.audioCtx = null;
     this.bgmGain = null;
     this.bgmSourceConnected = false;
@@ -368,9 +373,16 @@ class AudioManager {
     this.isDucked = false;
     this.activeVoice = null;
     this.volumeFallbackRaf = null;
+    this.currentGainValue = BGM_NORMAL_VOLUME;
+
+    if (this.useElementVolume) {
+      this.bgmAudio.volume = BGM_NORMAL_VOLUME;
+    }
   }
 
   _ensureAudioContext() {
+    if (this.useElementVolume) return;
+
     if (this.bgmSourceConnected) {
       if (this.audioCtx && this.audioCtx.state === 'suspended') {
         this.audioCtx.resume().catch(() => {});
@@ -379,13 +391,17 @@ class AudioManager {
     }
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
+    if (!AudioCtx) {
+      this.useElementVolume = true;
+      this.bgmAudio.volume = BGM_NORMAL_VOLUME;
+      return;
+    }
 
     try {
       this.audioCtx = new AudioCtx();
       const source = this.audioCtx.createMediaElementSource(this.bgmAudio);
       this.bgmGain = this.audioCtx.createGain();
-      this.bgmGain.gain.value = BGM_NORMAL_VOLUME;
+      this.bgmGain.gain.setValueAtTime(BGM_NORMAL_VOLUME, this.audioCtx.currentTime);
       source.connect(this.bgmGain);
       this.bgmGain.connect(this.audioCtx.destination);
       this.bgmSourceConnected = true;
@@ -394,39 +410,71 @@ class AudioManager {
         this.audioCtx.resume().catch(() => {});
       }
     } catch {
-      // Fallback to direct HTMLAudioElement.volume if Web Audio graph fails
+      this.useElementVolume = true;
       this.bgmAudio.volume = BGM_NORMAL_VOLUME;
     }
   }
 
   _setBgmTargetVolume(targetVolume) {
-    if (this.bgmGain && this.audioCtx) {
+    const clampedTarget = Math.min(1, Math.max(0, targetVolume));
+    this.currentGainValue = clampedTarget;
+
+    if (!this.useElementVolume && this.bgmGain && this.audioCtx) {
+      if (this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
       const now = this.audioCtx.currentTime;
-      this.bgmGain.gain.cancelScheduledValues(now);
-      this.bgmGain.gain.setTargetAtTime(targetVolume, now, 0.18);
+      const gainParam = this.bgmGain.gain;
+      if (typeof gainParam.cancelAndHoldAtTime === 'function') {
+        gainParam.cancelAndHoldAtTime(now);
+      } else {
+        gainParam.cancelScheduledValues(now);
+        gainParam.setValueAtTime(gainParam.value, now);
+      }
+      gainParam.linearRampToValueAtTime(clampedTarget, now + 0.35);
       return;
     }
 
-    if (this.volumeFallbackRaf) cancelAnimationFrame(this.volumeFallbackRaf);
-    const startVol = this.bgmAudio.volume;
+    if (this.volumeFallbackRaf) {
+      cancelAnimationFrame(this.volumeFallbackRaf);
+      this.volumeFallbackRaf = null;
+    }
+
+    const startVol = Math.min(1, Math.max(0, this.bgmAudio.volume));
     const startTime = performance.now();
-    const duration = 380;
+    const duration = 360;
 
     const step = (now) => {
-      const t = Math.min(1, (now - startTime) / duration);
+      const t = Math.min(1, Math.max(0, (now - startTime) / duration));
       const eased = 1 - (1 - t) ** 3;
-      this.bgmAudio.volume = startVol + (targetVolume - startVol) * eased;
+      this.bgmAudio.volume = Math.min(1, Math.max(0, startVol + (clampedTarget - startVol) * eased));
       if (t < 1) {
         this.volumeFallbackRaf = requestAnimationFrame(step);
+      } else {
+        this.volumeFallbackRaf = null;
       }
     };
     this.volumeFallbackRaf = requestAnimationFrame(step);
   }
 
+  _restoreBgmIfEnabled() {
+    this.isDucked = false;
+    if (!this.isBgmEnabled) return;
+    this._ensureAudioContext();
+    this._setBgmTargetVolume(BGM_NORMAL_VOLUME);
+    if (this.bgmAudio.paused) {
+      this.bgmAudio.play().catch(() => {});
+    }
+  }
+
   async startBgm() {
     this._ensureAudioContext();
     this.isBgmEnabled = true;
-    this._setBgmTargetVolume(this.isDucked ? BGM_DUCKED_VOLUME : BGM_NORMAL_VOLUME);
+    const targetVol = this.isDucked ? BGM_DUCKED_VOLUME : BGM_NORMAL_VOLUME;
+    if (this.useElementVolume) {
+      this.bgmAudio.volume = targetVol;
+    }
+    this._setBgmTargetVolume(targetVol);
     try {
       await this.bgmAudio.play();
     } catch {
@@ -438,6 +486,10 @@ class AudioManager {
   async toggleBgm() {
     if (this.isBgmEnabled) {
       this.isBgmEnabled = false;
+      if (this.volumeFallbackRaf) {
+        cancelAnimationFrame(this.volumeFallbackRaf);
+        this.volumeFallbackRaf = null;
+      }
       this.bgmAudio.pause();
       this.onBgmStateChange(false);
     } else {
@@ -450,7 +502,11 @@ class AudioManager {
 
     this.isDucked = true;
     if (this.isBgmEnabled) {
+      this._ensureAudioContext();
       this._setBgmTargetVolume(BGM_DUCKED_VOLUME);
+      if (this.bgmAudio.paused) {
+        this.bgmAudio.play().catch(() => {});
+      }
     }
 
     const voice = new Audio(`assets/voices/voice-${index}.mp3`);
@@ -461,29 +517,20 @@ class AudioManager {
     voice.onended = () => {
       if (this.activeVoice !== voice) return;
       this.activeVoice = null;
-      this.isDucked = false;
-      if (this.isBgmEnabled) {
-        this._setBgmTargetVolume(BGM_NORMAL_VOLUME);
-      }
+      this._restoreBgmIfEnabled();
       this.onVoiceStateChange(false, '祝福已送达，点击可重听语音');
     };
 
     voice.onerror = () => {
       if (this.activeVoice !== voice) return;
       this.activeVoice = null;
-      this.isDucked = false;
-      if (this.isBgmEnabled) {
-        this._setBgmTargetVolume(BGM_NORMAL_VOLUME);
-      }
+      this._restoreBgmIfEnabled();
       this.onVoiceStateChange(false, '语音播放暂不可用');
     };
 
     voice.play().catch(() => {
       if (this.activeVoice !== voice) return;
-      this.isDucked = false;
-      if (this.isBgmEnabled) {
-        this._setBgmTargetVolume(BGM_NORMAL_VOLUME);
-      }
+      this._restoreBgmIfEnabled();
       this.onVoiceStateChange(false, '点击“重听语音”播放祝福');
     });
   }
@@ -497,10 +544,7 @@ class AudioManager {
       this.activeVoice = null;
     }
     if (restoreBgm) {
-      this.isDucked = false;
-      if (this.isBgmEnabled) {
-        this._setBgmTargetVolume(BGM_NORMAL_VOLUME);
-      }
+      this._restoreBgmIfEnabled();
       this.onVoiceStateChange(false, '');
     }
   }
