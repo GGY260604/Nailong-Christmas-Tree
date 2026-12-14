@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="theme-color" content="#090a0f" />
+  <title>Merry Christmas · 奶龙圣诞树</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='50%25' cy='45%25' r='55%25'%3E%3Cstop offset='0%25' stop-color='%23fff6c4'/%3E%3Cstop offset='60%25' stop-color='%23ffd25a'/%3E%3Cstop offset='100%25' stop-color='%23e89c1e'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%230b0d17'/%3E%3Cpath d='M32 8l6.8 14.2 15.6 2.1-11.4 10.9 2.8 15.5L32 43.2 18.2 50.7 21 35.2 9.6 24.3l15.6-2.1z' fill='url(%23g)'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="tree-canvas" aria-label="3D 奶龙圣诞树"></canvas>
+
+  <!-- Minimal HUD -->
+  <header class="hud" aria-label="页面信息与控制">
+    <div class="hud-left">
+      <h1 class="hud-title">Merry Christmas · 奶龙圣诞树</h1>
+      <div class="progress-pill" id="progress-pill" aria-live="polite">
+        <span class="progress-star" aria-hidden="true">✦</span>
+        <span>已收集祝福：<strong id="collected-count">0</strong> / 30</span>
+      </div>
+    </div>
+
+    <button
+      type="button"
+      id="bgm-toggle"
+      class="bgm-toggle is-muted"
+      aria-label="开启或暂停背景音乐"
+      title="切换圣诞背景音乐"
+    >
+      <span class="vinyl-disc" aria-hidden="true">
+        <svg viewBox="0 0 48 48" class="vinyl-svg">
+          <defs>
+            <radialGradient id="vinylGrad" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#3a3f58" />
+              <stop offset="55%" stop-color="#191c2b" />
+              <stop offset="100%" stop-color="#0d0f18" />
+            </radialGradient>
+            <linearGradient id="goldLabel" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#ffe799" />
+              <stop offset="100%" stop-color="#f2a93b" />
+            </linearGradient>
+          </defs>
+          <circle cx="24" cy="24" r="22" fill="url(#vinylGrad)" stroke="rgba(255,215,115,0.55)" stroke-width="1.5" />
+          <circle cx="24" cy="24" r="17" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
+          <circle cx="24" cy="24" r="13" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="1" />
+          <circle cx="24" cy="24" r="8" fill="url(#goldLabel)" />
+          <circle cx="24" cy="24" r="2.2" fill="#141622" />
+        </svg>
+      </span>
+      <span class="mute-slash" aria-hidden="true"></span>
+    </button>
+  </header>
+
+  <!-- Subtle Gesture Hint -->
+  <div class="gesture-hint" id="gesture-hint" aria-hidden="true">
+    <span>拖动旋转 · 点击奶龙听祝福</span>
+  </div>
+
+  <!-- Welcome & Preload Overlay -->
+  <div class="welcome-overlay" id="welcome-overlay" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+    <div class="welcome-card">
+      <div class="welcome-emblem" aria-hidden="true">
+        <div class="welcome-emblem-glow"></div>
+        <svg viewBox="0 0 64 64" class="welcome-star-svg">
+          <path
+            d="M32 6l6.9 15.2 16.5 2.1-12.1 11.4 3.1 16.3L32 43l-14.4 8 3.1-16.3L8.6 23.3l16.5-2.1z"
+            fill="#ffd86b"
+          />
+        </svg>
+      </div>
+      <p class="welcome-kicker">MERRY CHRISTMAS</p>
+      <h2 class="welcome-title" id="welcome-title">奶龙的圣诞许愿树</h2>
+      <p class="welcome-desc">
+        30 只奶龙化作闪耀的圣诞挂饰，每只都藏着一段专属的语音和温暖祝福。
+      </p>
+
+      <div class="loading-box" id="loading-box">
+        <div class="loading-track">
+          <div class="loading-fill" id="loading-fill"></div>
+        </div>
+        <p class="loading-text" id="loading-text">正在点亮圣诞树 (0 / 30)…</p>
+      </div>
+
+      <button type="button" id="enter-btn" class="enter-btn" disabled>
+        <span class="enter-btn-sparkle" aria-hidden="true">✨</span>
+        <span id="enter-btn-label">正在准备惊喜…</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Blessing Overlay Modal -->
+  <div
+    class="blessing-modal"
+    id="blessing-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-hidden="true"
+    aria-labelledby="modal-badge"
+  >
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <article class="blessing-card" id="blessing-card">
+      <div class="modal-badge-row">
+        <span class="modal-badge" id="modal-badge">✨ 第 1 号奶龙的专属祝福</span>
+      </div>
+
+      <div class="modal-avatar-wrap">
+        <div class="modal-aura" aria-hidden="true"></div>
+        <img id="modal-nailong-img" class="modal-nailong-img" src="" alt="奶龙挂饰" />
+      </div>
+
+      <div class="voice-status" id="voice-status" aria-live="polite">
+        <div class="voice-bars" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <span id="voice-status-text">奶龙正在为你送上语音祝福…</span>
+      </div>
+
+      <p class="modal-text" id="modal-text"></p>
+
+      <div class="modal-actions">
+        <button type="button" id="replay-voice-btn" class="btn-secondary">
+          <svg viewBox="0 0 24 24" class="btn-icon" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 5V2L7 6.5L12 11V8c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"
+            />
+          </svg>
+          <span>重听语音</span>
+        </button>
+        <button type="button" id="close-modal-btn" class="btn-primary">
+          <span>收下祝福</span>
+        </button>
+      </div>
+    </article>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
