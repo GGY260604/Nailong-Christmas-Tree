@@ -44,10 +44,6 @@ body {
   cursor: grab;
 }
 
-#tree-canvas:active {
-  cursor: grabbing;
-}
-
 /* ==================== Minimal HUD ==================== */
 .hud {
   position: fixed;
@@ -61,6 +57,7 @@ body {
   gap: 12px;
   padding: max(18px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 12px max(20px, env(safe-area-inset-left));
   pointer-events: none;
+  transform: translateZ(0);
 }
 
 .hud-left {
@@ -84,9 +81,7 @@ body {
   gap: 6px;
   padding: 6px 13px;
   border-radius: 999px;
-  background: var(--glass-bg-soft);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(18, 21, 34, 0.78);
   border: 1px solid rgba(255, 215, 115, 0.28);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
   font-size: 13px;
@@ -119,9 +114,7 @@ body {
   height: 46px;
   border: none;
   border-radius: 50%;
-  background: var(--glass-bg-soft);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(18, 21, 34, 0.78);
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45), 0 0 18px rgba(255, 215, 115, 0.16);
   display: grid;
   place-items: center;
@@ -184,15 +177,13 @@ body {
   position: fixed;
   left: 50%;
   bottom: max(18px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
+  transform: translateX(-50%) translateZ(0);
   z-index: 18;
   padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(15, 18, 28, 0.32);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(15, 18, 28, 0.44);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.44);
   font-size: 12.5px;
   letter-spacing: 0.04em;
   white-space: nowrap;

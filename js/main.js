@@ -598,7 +598,8 @@ function createSkyDome() {
       uniform vec3 uBottomColor;
       varying vec3 vWorldPos;
       void main() {
-        float h = normalize(vWorldPos).y;
+        float len = length(vWorldPos);
+        float h = len > 0.0001 ? vWorldPos.y / len : 0.0;
         vec3 col = mix(uBottomColor, uMidColor, smoothstep(-0.35, 0.08, h));
         col = mix(col, uTopColor, smoothstep(0.08, 0.78, h));
         gl_FragColor = vec4(col, 1.0);
@@ -624,7 +625,7 @@ function createSnowTerrainAndRings() {
 
   // Gently undulating snowfield plane with radial vertex color fade to midnight sky
   const size = 96;
-  const segs = 136;
+  const segs = 72;
   const snowGeo = new THREE.PlaneGeometry(size, size, segs, segs);
   snowGeo.rotateX(-Math.PI / 2);
 
@@ -691,8 +692,14 @@ function createSnowTerrainAndRings() {
     glintSeeds[i * 2] = 1.6 + Math.random() * 2.8;
     glintSeeds[i * 2 + 1] = Math.random() * Math.PI * 2;
   }
-  glintGeo.setAttribute('position', new THREE.BufferAttribute(glintPos, 3));
-  glintGeo.setAttribute('color', new THREE.BufferAttribute(glintCol, 3));
+  glintGeo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(glintPos, 3)
+  );
+  glintGeo.setAttribute(
+    'color',
+    new THREE.BufferAttribute(glintCol, 3).setUsage(THREE.DynamicDrawUsage)
+  );
   const glintPoints = new THREE.Points(
     glintGeo,
     new THREE.PointsMaterial({
@@ -1011,8 +1018,14 @@ class HeartFireworksSystem {
     }
 
     this.geometry = new THREE.BufferGeometry();
-    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
-    this.geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
+    this.geometry.setAttribute(
+      'position',
+      new THREE.BufferAttribute(this.positions, 3).setUsage(THREE.DynamicDrawUsage)
+    );
+    this.geometry.setAttribute(
+      'color',
+      new THREE.BufferAttribute(this.colors, 3).setUsage(THREE.DynamicDrawUsage)
+    );
 
     this.points = new THREE.Points(
       this.geometry,
@@ -1310,9 +1323,9 @@ class HeartFireworksSystem {
       this.positions[o + 1] += this.vy[i] * dt;
       this.positions[o + 2] += this.vz[i] * dt;
 
-      const fade = life < 0.1 ? life / 0.1 : Math.pow(1 - (life - 0.1) / 0.9, 1.45);
+      const fade = life < 0.1 ? life / 0.1 : Math.pow(Math.max(0, 1 - (life - 0.1) / 0.9), 1.45);
       const twinkle = this.glitterMode[i]
-        ? 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * 22 + this.phase[i]), 2)
+        ? 0.35 + 0.65 * Math.pow(Math.max(0, 0.5 + 0.5 * Math.sin(elapsed * 22 + this.phase[i])), 2)
         : 0.68 + 0.32 * Math.sin(elapsed * 16 + this.phase[i]);
       const intensity = this.hdrScale[i] * fade * twinkle;
 
@@ -1520,7 +1533,10 @@ function createAmbientParticles() {
     snowSeeds[i * 2] = 0.45 + Math.random() * 0.65; // fall speed
     snowSeeds[i * 2 + 1] = Math.random() * Math.PI * 2; // sway phase
   }
-  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  snowGeo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(snowPos, 3).setUsage(THREE.DynamicDrawUsage)
+  );
   const snowPoints = new THREE.Points(
     snowGeo,
     new THREE.PointsMaterial({
@@ -1548,7 +1564,10 @@ function createAmbientParticles() {
     goldSeeds[i * 2] = 0.22 + Math.random() * 0.4; // rise speed
     goldSeeds[i * 2 + 1] = Math.random() * Math.PI * 2;
   }
-  goldGeo.setAttribute('position', new THREE.BufferAttribute(goldPos, 3));
+  goldGeo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(goldPos, 3).setUsage(THREE.DynamicDrawUsage)
+  );
   const goldPoints = new THREE.Points(
     goldGeo,
     new THREE.PointsMaterial({
@@ -1632,7 +1651,7 @@ async function init() {
   const camera = new THREE.PerspectiveCamera(
     45,
     window.innerWidth / window.innerHeight,
-    0.1,
+    0.35,
     140
   );
 
@@ -1681,17 +1700,9 @@ async function init() {
   moonLight.position.set(-10, 14, 9);
   scene.add(moonLight);
 
-  const coreLightBase = new THREE.PointLight(0xffb94d, 3.0, 13, 1.4);
-  coreLightBase.position.set(0, 1.8, 0);
-  scene.add(coreLightBase);
-
-  const coreLightMid = new THREE.PointLight(0xffbd55, 2.2, 16, 1.5);
-  coreLightMid.position.set(0, 4.8, 0);
-  scene.add(coreLightMid);
-
-  const coreLightTop = new THREE.PointLight(0xffe48f, 1.8, 12, 1.5);
-  coreLightTop.position.set(0, 9.8, 0);
-  scene.add(coreLightTop);
+  const coreLightTree = new THREE.PointLight(0xffbd55, 3.4, 20, 1.25);
+  coreLightTree.position.set(0, 3.8, 0);
+  scene.add(coreLightTree);
 
   // Tree Group
   const treeGroup = new THREE.Group();
@@ -1725,7 +1736,7 @@ async function init() {
         vUv = uv;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vViewPos = -mv.xyz;
-        vNormalView = normalize(normalMatrix * normal);
+        vNormalView = normalMatrix * normal;
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -1734,7 +1745,12 @@ async function init() {
       varying vec3 vNormalView;
       varying vec3 vViewPos;
       void main() {
-        float fresnel = pow(1.0 - abs(dot(normalize(vNormalView), normalize(vViewPos))), 1.8);
+        float nLen = length(vNormalView);
+        float vLen = length(vViewPos);
+        vec3 n = nLen > 0.0001 ? vNormalView / nLen : vec3(0.0, 1.0, 0.0);
+        vec3 v = vLen > 0.0001 ? vViewPos / vLen : vec3(0.0, 0.0, 1.0);
+        float ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
+        float fresnel = pow(max(1.0 - ndotv, 0.0), 1.8);
         float verticalFade = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.85, vUv.y);
         vec3 col = mix(vec3(0.09, 0.25, 0.18), vec3(1.0, 0.82, 0.42), vUv.y * 0.65 + 0.15);
         float alpha = (0.045 + fresnel * 0.085) * verticalFade;
@@ -1742,7 +1758,10 @@ async function init() {
       }
     `,
   });
-  const coneVeil = new THREE.Mesh(new THREE.ConeGeometry(3.05, 8.85, 48, 1, true), coneVeilMat);
+  const coneVeil = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 3.05, 8.85, 40, 1, true),
+    coneVeilMat
+  );
   coneVeil.position.y = 5.25;
   treeGroup.add(coneVeil);
 
@@ -2141,8 +2160,17 @@ async function init() {
     return null;
   };
 
+  let lastCursor = 'grab';
+  const setCanvasCursor = (next) => {
+    if (lastCursor !== next) {
+      lastCursor = next;
+      canvas.style.cursor = next;
+    }
+  };
+
   canvas.addEventListener('pointerdown', (e) => {
     activePointerIds.add(e.pointerId);
+    setCanvasCursor('grabbing');
     if (activePointerIds.size > 1) {
       wasMultiTouch = true;
       pointerDownInfo = null;
@@ -2160,20 +2188,22 @@ async function init() {
   });
 
   canvas.addEventListener('pointermove', (e) => {
-    if (isModalOpen || e.pointerType !== 'mouse') {
+    // Skip hover raycasting while dragging/pinching or when modal is open
+    if (activePointerIds.size > 0 || isModalOpen || e.pointerType !== 'mouse') {
       if (hoveredIndex !== null) {
         hoveredIndex = null;
-        canvas.style.cursor = 'grab';
       }
+      if (activePointerIds.size === 0) setCanvasCursor('grab');
       return;
     }
     const hitIdx = raycastNailong(e.clientX, e.clientY);
     hoveredIndex = hitIdx;
-    canvas.style.cursor = hitIdx !== null ? 'pointer' : 'grab';
+    setCanvasCursor(hitIdx !== null ? 'pointer' : 'grab');
   });
 
-  canvas.addEventListener('pointerup', (e) => {
+  window.addEventListener('pointerup', (e) => {
     activePointerIds.delete(e.pointerId);
+    if (activePointerIds.size === 0) setCanvasCursor('grab');
     if (wasMultiTouch) {
       if (activePointerIds.size === 0) wasMultiTouch = false;
       pointerDownInfo = null;
@@ -2195,9 +2225,12 @@ async function init() {
     }
   });
 
-  canvas.addEventListener('pointercancel', (e) => {
+  window.addEventListener('pointercancel', (e) => {
     activePointerIds.delete(e.pointerId);
-    if (activePointerIds.size === 0) wasMultiTouch = false;
+    if (activePointerIds.size === 0) {
+      wasMultiTouch = false;
+      setCanvasCursor('grab');
+    }
     pointerDownInfo = null;
   });
 
@@ -2261,7 +2294,7 @@ async function init() {
     for (let i = 0; i < glintSeeds.length / 2; i++) {
       const speed = glintSeeds[i * 2];
       const phase = glintSeeds[i * 2 + 1];
-      const spark = 0.25 + Math.pow(Math.sin(elapsed * speed + phase) * 0.5 + 0.5, 3) * 1.35;
+      const spark = 0.25 + Math.pow(Math.max(0, Math.sin(elapsed * speed + phase) * 0.5 + 0.5), 3) * 1.35;
       glintArr[i * 3] = glintCol[i * 3] * spark;
       glintArr[i * 3 + 1] = glintCol[i * 3 + 1] * spark;
       glintArr[i * 3 + 2] = glintCol[i * 3 + 2] * spark;
