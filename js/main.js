@@ -356,141 +356,207 @@ class AudioManager {
     this.onBgmStateChange = onBgmStateChange;
     this.onVoiceStateChange = onVoiceStateChange;
 
-    this.bgmAudio = new Audio(BGM_SRC);
-    this.bgmAudio.loop = true;
-    this.bgmAudio.preload = 'auto';
-
-    // Detect if HTMLAudioElement.volume is writable (false on iOS Safari)
-    const probe = document.createElement('audio');
-    probe.volume = 0.5;
-    this.useElementVolume = Math.abs(probe.volume - 0.5) < 0.01;
-
     this.audioCtx = null;
     this.bgmGain = null;
-    this.bgmSourceConnected = false;
+
+    // Pre-fetch BGM bytes early so decoding is instant when user enters
+    this.bgmArrayBufferPromise = fetch(BGM_SRC)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    this.bgmBuffer = null;
+    this.bgmSourceNode = null;
+    this.bgmPauseOffset = 0;
+    this.bgmStartedAt = 0;
+
+    // Fallback HTMLAudioElement if Web Audio decoding is unavailable
+    this.bgmFallbackAudio = null;
+    this.usingFallbackElement = false;
 
     this.isBgmEnabled = false;
     this.isDucked = false;
+    this.currentVolume = BGM_NORMAL_VOLUME;
+    this.targetVolume = BGM_NORMAL_VOLUME;
+    this.volumeRaf = null;
     this.activeVoice = null;
-    this.volumeFallbackRaf = null;
-    this.currentGainValue = BGM_NORMAL_VOLUME;
-
-    if (this.useElementVolume) {
-      this.bgmAudio.volume = BGM_NORMAL_VOLUME;
-    }
   }
 
-  _ensureAudioContext() {
-    if (this.useElementVolume) return;
-
-    if (this.bgmSourceConnected) {
-      if (this.audioCtx && this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().catch(() => {});
+  _ensureContext() {
+    if (!this.audioCtx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return false;
+      try {
+        this.audioCtx = new AudioCtx();
+        this.bgmGain = this.audioCtx.createGain();
+        this.bgmGain.gain.value = this.currentVolume;
+        this.bgmGain.connect(this.audioCtx.destination);
+        this.audioCtx.addEventListener('statechange', () => {
+          if (
+            this.isBgmEnabled &&
+            this.audioCtx &&
+            (this.audioCtx.state === 'suspended' || this.audioCtx.state === 'interrupted')
+          ) {
+            this.audioCtx.resume().catch(() => {});
+          }
+        });
+      } catch {
+        this.audioCtx = null;
+        this.bgmGain = null;
+        return false;
       }
-      return;
     }
 
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) {
-      this.useElementVolume = true;
-      this.bgmAudio.volume = BGM_NORMAL_VOLUME;
-      return;
+    if (this.audioCtx.state === 'suspended' || this.audioCtx.state === 'interrupted') {
+      this.audioCtx.resume().catch(() => {});
     }
+    return true;
+  }
 
-    try {
-      this.audioCtx = new AudioCtx();
-      const source = this.audioCtx.createMediaElementSource(this.bgmAudio);
-      this.bgmGain = this.audioCtx.createGain();
-      this.bgmGain.gain.setValueAtTime(BGM_NORMAL_VOLUME, this.audioCtx.currentTime);
-      source.connect(this.bgmGain);
-      this.bgmGain.connect(this.audioCtx.destination);
-      this.bgmSourceConnected = true;
-      this.bgmAudio.volume = 1;
-      if (this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().catch(() => {});
-      }
-    } catch {
-      this.useElementVolume = true;
-      this.bgmAudio.volume = BGM_NORMAL_VOLUME;
+  _applyGain(vol) {
+    const clamped = Math.min(1, Math.max(0, vol));
+    this.currentVolume = clamped;
+
+    if (this.bgmGain && this.audioCtx) {
+      this.bgmGain.gain.setValueAtTime(clamped, this.audioCtx.currentTime);
+    }
+    if (this.usingFallbackElement && this.bgmFallbackAudio) {
+      this.bgmFallbackAudio.volume = clamped;
     }
   }
 
   _setBgmTargetVolume(targetVolume) {
     const clampedTarget = Math.min(1, Math.max(0, targetVolume));
-    this.currentGainValue = clampedTarget;
+    this.targetVolume = clampedTarget;
 
-    if (!this.useElementVolume && this.bgmGain && this.audioCtx) {
-      if (this.audioCtx.state === 'suspended') {
-        this.audioCtx.resume().catch(() => {});
-      }
-      const now = this.audioCtx.currentTime;
-      const gainParam = this.bgmGain.gain;
-      if (typeof gainParam.cancelAndHoldAtTime === 'function') {
-        gainParam.cancelAndHoldAtTime(now);
-      } else {
-        gainParam.cancelScheduledValues(now);
-        gainParam.setValueAtTime(gainParam.value, now);
-      }
-      gainParam.linearRampToValueAtTime(clampedTarget, now + 0.35);
-      return;
+    if (this.volumeRaf) {
+      cancelAnimationFrame(this.volumeRaf);
+      this.volumeRaf = null;
     }
 
-    if (this.volumeFallbackRaf) {
-      cancelAnimationFrame(this.volumeFallbackRaf);
-      this.volumeFallbackRaf = null;
-    }
-
-    const startVol = Math.min(1, Math.max(0, this.bgmAudio.volume));
+    const startVol = this.currentVolume;
     const startTime = performance.now();
-    const duration = 360;
+    const duration = 320;
 
     const step = (now) => {
       const t = Math.min(1, Math.max(0, (now - startTime) / duration));
       const eased = 1 - (1 - t) ** 3;
-      this.bgmAudio.volume = Math.min(1, Math.max(0, startVol + (clampedTarget - startVol) * eased));
+      this._applyGain(startVol + (clampedTarget - startVol) * eased);
       if (t < 1) {
-        this.volumeFallbackRaf = requestAnimationFrame(step);
+        this.volumeRaf = requestAnimationFrame(step);
       } else {
-        this.volumeFallbackRaf = null;
+        this.volumeRaf = null;
       }
     };
-    this.volumeFallbackRaf = requestAnimationFrame(step);
+    this.volumeRaf = requestAnimationFrame(step);
+  }
+
+  _stopSourceNode() {
+    if (this.bgmSourceNode) {
+      try {
+        this.bgmSourceNode.stop();
+        this.bgmSourceNode.disconnect();
+      } catch {
+        // Ignore already-stopped source node errors
+      }
+      this.bgmSourceNode = null;
+    }
+  }
+
+  _startSourceNode() {
+    if (!this.bgmBuffer || !this.audioCtx || !this.bgmGain) return;
+    this._stopSourceNode();
+
+    const source = this.audioCtx.createBufferSource();
+    source.buffer = this.bgmBuffer;
+    source.loop = true;
+    source.connect(this.bgmGain);
+
+    const offset = this.bgmBuffer.duration > 0 ? this.bgmPauseOffset % this.bgmBuffer.duration : 0;
+    source.start(0, offset);
+    this.bgmStartedAt = this.audioCtx.currentTime - offset;
+    this.bgmSourceNode = source;
+    this.usingFallbackElement = false;
   }
 
   _restoreBgmIfEnabled() {
     this.isDucked = false;
     if (!this.isBgmEnabled) return;
-    this._ensureAudioContext();
+
+    if (this.audioCtx && (this.audioCtx.state === 'suspended' || this.audioCtx.state === 'interrupted')) {
+      this.audioCtx.resume().catch(() => {});
+    }
     this._setBgmTargetVolume(BGM_NORMAL_VOLUME);
-    if (this.bgmAudio.paused) {
-      this.bgmAudio.play().catch(() => {});
+
+    if (this.usingFallbackElement && this.bgmFallbackAudio && this.bgmFallbackAudio.paused) {
+      this.bgmFallbackAudio.play().catch(() => {});
     }
   }
 
   async startBgm() {
-    this._ensureAudioContext();
+    const hasCtx = this._ensureContext();
     this.isBgmEnabled = true;
-    const targetVol = this.isDucked ? BGM_DUCKED_VOLUME : BGM_NORMAL_VOLUME;
-    if (this.useElementVolume) {
-      this.bgmAudio.volume = targetVol;
+    const desiredVol = this.isDucked ? BGM_DUCKED_VOLUME : BGM_NORMAL_VOLUME;
+    this._applyGain(desiredVol);
+    this.targetVolume = desiredVol;
+    this.onBgmStateChange(true);
+
+    if (hasCtx && !this.bgmBuffer) {
+      try {
+        const raw = await this.bgmArrayBufferPromise;
+        if (raw && this.audioCtx) {
+          this.bgmBuffer = await this.audioCtx.decodeAudioData(raw.slice(0));
+        }
+      } catch {
+        this.bgmBuffer = null;
+      }
     }
-    this._setBgmTargetVolume(targetVol);
+
+    if (!this.isBgmEnabled) return;
+
+    if (hasCtx && this.bgmBuffer) {
+      if (this.audioCtx.state === 'suspended' || this.audioCtx.state === 'interrupted') {
+        try {
+          await this.audioCtx.resume();
+        } catch {
+          // Ignore resume errors; user interaction will retry
+        }
+      }
+      this._startSourceNode();
+      return;
+    }
+
+    // Fallback to HTMLAudioElement if Web Audio decoding failed
+    if (!this.bgmFallbackAudio) {
+      this.bgmFallbackAudio = new Audio(BGM_SRC);
+      this.bgmFallbackAudio.loop = true;
+      this.bgmFallbackAudio.preload = 'auto';
+    }
+    this.usingFallbackElement = true;
+    this.bgmFallbackAudio.volume = this.currentVolume;
     try {
-      await this.bgmAudio.play();
+      await this.bgmFallbackAudio.play();
     } catch {
       this.isBgmEnabled = false;
+      this.onBgmStateChange(false);
     }
-    this.onBgmStateChange(this.isBgmEnabled);
   }
 
   async toggleBgm() {
     if (this.isBgmEnabled) {
       this.isBgmEnabled = false;
-      if (this.volumeFallbackRaf) {
-        cancelAnimationFrame(this.volumeFallbackRaf);
-        this.volumeFallbackRaf = null;
+      if (this.volumeRaf) {
+        cancelAnimationFrame(this.volumeRaf);
+        this.volumeRaf = null;
       }
-      this.bgmAudio.pause();
+      if (this.bgmSourceNode && this.bgmBuffer && this.audioCtx) {
+        this.bgmPauseOffset =
+          this.bgmBuffer.duration > 0
+            ? (this.audioCtx.currentTime - this.bgmStartedAt) % this.bgmBuffer.duration
+            : 0;
+        this._stopSourceNode();
+      }
+      if (this.bgmFallbackAudio) {
+        this.bgmFallbackAudio.pause();
+      }
       this.onBgmStateChange(false);
     } else {
       await this.startBgm();
@@ -502,11 +568,10 @@ class AudioManager {
 
     this.isDucked = true;
     if (this.isBgmEnabled) {
-      this._ensureAudioContext();
-      this._setBgmTargetVolume(BGM_DUCKED_VOLUME);
-      if (this.bgmAudio.paused) {
-        this.bgmAudio.play().catch(() => {});
+      if (this.audioCtx && (this.audioCtx.state === 'suspended' || this.audioCtx.state === 'interrupted')) {
+        this.audioCtx.resume().catch(() => {});
       }
+      this._setBgmTargetVolume(BGM_DUCKED_VOLUME);
     }
 
     const voice = new Audio(`assets/voices/voice-${index}.mp3`);
